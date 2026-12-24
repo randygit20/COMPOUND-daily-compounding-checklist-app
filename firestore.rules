@@ -1,0 +1,175 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidOccurrenceId(id) {
+      return id is string && id.size() >= 12 && id.size() <= 160 && id.matches('^\\d{4}-\\d{2}-\\d{2}_[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateString(dateStr) {
+      return dateStr is string && dateStr.size() == 10 && dateStr.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['ownerId', 'startDate', 'lastRolloverDate', 'theme', 'showDescriptions', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'startDate', 'lastRolloverDate', 'theme', 'showDescriptions', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId == userId
+        && isValidDateString(data.startDate)
+        && isValidDateString(data.lastRolloverDate)
+        && data.theme is string && data.theme in ['light', 'dark', 'system']
+        && data.showDescriptions is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPriority(data, userId, priorityId) {
+      return data.keys().hasAll(['id', 'ownerId', 'name', 'description', 'order', 'archived', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'name', 'description', 'order', 'archived', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == priorityId && isValidId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && data.description is string && data.description.size() <= 1000
+        && (data.order is int || data.order is float) && data.order >= 0 && data.order <= 10000
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidOccurrence(data, userId, occurrenceId) {
+      return data.keys().hasAll(['id', 'ownerId', 'priorityId', 'date', 'completed', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerId', 'priorityId', 'date', 'completed', 'completedAt', 'createdAt', 'updatedAt'])
+        && data.id is string && data.id == occurrenceId && isValidOccurrenceId(data.id)
+        && data.ownerId is string && data.ownerId == userId
+        && data.priorityId is string && isValidId(data.priorityId)
+        && isValidDateString(data.date)
+        && data.id == data.date + '_' + data.priorityId
+        && data.completed is bool
+        && (data.completedAt == null || data.completedAt is timestamp)
+        && (data.completed == true ? data.completedAt != null : data.completedAt == null)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- User Profile & Preferences ---
+    match /users/{userId} {
+      allow get: if isVerifiedOwner(userId) && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerifiedOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          incoming().diff(existing()).affectedKeys().hasOnly(['lastRolloverDate', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['startDate', 'lastRolloverDate', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['showDescriptions', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['theme', 'showDescriptions', 'updatedAt']) ||
+          incoming().diff(existing()).affectedKeys().hasOnly(['startDate', 'lastRolloverDate', 'theme', 'showDescriptions', 'updatedAt'])
+        );
+
+      allow delete: if isVerifiedOwner(userId) && isValidId(userId);
+
+      // --- Priorities Subcollection ---
+      match /priorities/{priorityId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(priorityId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(priorityId)
+          && isValidPriority(incoming(), userId, priorityId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidId(priorityId)
+          && isValidPriority(incoming(), userId, priorityId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['order', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['archived', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'order', 'updatedAt']) ||
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'description', 'order', 'archived', 'updatedAt'])
+          );
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidId(priorityId);
+      }
+
+      // --- Occurrences Subcollection ---
+      match /occurrences/{occurrenceId} {
+        allow get: if isVerifiedOwner(userId) && isValidId(userId) && isValidOccurrenceId(occurrenceId);
+        allow list: if isVerifiedOwner(userId) && resource.data.ownerId == request.auth.uid;
+
+        allow create: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidOccurrenceId(occurrenceId)
+          && isValidOccurrence(incoming(), userId, occurrenceId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (incoming().completed == false || incoming().completedAt == request.time)
+          && existsAfter(/databases/$(database)/documents/users/$(userId)/priorities/$(incoming().priorityId))
+          && getAfter(/databases/$(database)/documents/users/$(userId)/priorities/$(incoming().priorityId)).data.ownerId == userId;
+
+        allow update: if isVerifiedOwner(userId)
+          && isValidId(userId)
+          && isValidOccurrenceId(occurrenceId)
+          && isValidOccurrence(incoming(), userId, occurrenceId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().priorityId == existing().priorityId
+          && incoming().date == existing().date
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (incoming().completed == false || (existing().completed == false && incoming().completedAt == request.time) || (existing().completed == true && incoming().completedAt == existing().completedAt))
+          && incoming().diff(existing()).affectedKeys().hasOnly(['completed', 'completedAt', 'updatedAt']);
+
+        allow delete: if isVerifiedOwner(userId) && isValidId(userId) && isValidOccurrenceId(occurrenceId);
+      }
+    }
+  }
+}

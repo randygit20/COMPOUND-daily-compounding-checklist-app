@@ -1,0 +1,166 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User preferences, theme, and rollover tracking state isolated per authenticated user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Local YYYY-MM-DD date when tracking started."
+        },
+        "lastRolloverDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Most recent local YYYY-MM-DD date for which daily occurrences were generated."
+        },
+        "theme": {
+          "type": "string",
+          "enum": ["light", "dark", "system"],
+          "description": "UI color theme preference."
+        },
+        "showDescriptions": {
+          "type": "boolean",
+          "description": "Whether priority descriptions are expanded by default on the Today screen."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["ownerId", "startDate", "lastRolloverDate", "theme", "showDescriptions", "createdAt", "updatedAt"]
+    },
+    "Priority": {
+      "title": "Priority",
+      "description": "A recurring daily non-negotiable priority category.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Stable identifier for the priority category."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Display name of the priority."
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000,
+          "description": "Newline-separated details or bullet descriptions for this priority."
+        },
+        "order": {
+          "type": "number",
+          "description": "Zero-based display order index."
+        },
+        "archived": {
+          "type": "boolean",
+          "description": "Whether this priority is archived and excluded from future rollovers."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["id", "ownerId", "name", "description", "order", "archived", "createdAt", "updatedAt"]
+    },
+    "Occurrence": {
+      "title": "Occurrence",
+      "description": "A single daily occurrence of a priority tied to a specific local date.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 160,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}_[a-zA-Z0-9_\\-]+$",
+          "description": "Deterministic ID formatted as YYYY-MM-DD_priorityId to guarantee uniqueness."
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the owner."
+        },
+        "priorityId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Foreign reference to the parent Priority document ID."
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "description": "Original local date (YYYY-MM-DD) for this occurrence."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether this occurrence has been manually completed."
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp when completed, or null when incomplete."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": ["id", "ownerId", "priorityId", "date", "completed", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Per-user settings, theme, and rollover state."
+    },
+    "/users/{userId}/priorities/{priorityId}": {
+      "schema": { "$ref": "Priority" },
+      "description": "User's recurring daily non-negotiable priority categories."
+    },
+    "/users/{userId}/occurrences/{occurrenceId}": {
+      "schema": { "$ref": "Occurrence" },
+      "description": "User's dated daily priority occurrences preserving original date and completion state."
+    }
+  }
+}
